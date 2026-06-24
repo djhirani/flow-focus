@@ -705,20 +705,66 @@
     totalSessionsEl.textContent = state.totalSessions;
   }
 
+  // ============================================================
+  //  ACCURATE TIMER (handles iPhone background/sleep)
+  // ============================================================
+  let tickReferenceTime = null; // real-world timestamp of last tick
+
   function tick() {
+    const now = Date.now();
+
+    // If more than 2s passed since last tick, calculate the gap
+    if (tickReferenceTime !== null) {
+      const gap = Math.round((now - tickReferenceTime) / 1000);
+      if (gap > 2) {
+        // Phone was asleep or app backgrounded — catch up
+        state.timeLeft = Math.max(0, state.timeLeft - (gap - 1));
+      }
+    }
+
     state.timeLeft -= 1;
+    tickReferenceTime = now;
     updateUI(true);
 
     if (state.timeLeft <= 0) {
       state.isRunning = false;
       clearInterval(state.timerId);
       state.timerId = null;
+      tickReferenceTime = null;
       phaseComplete();
     }
   }
 
+  // Track visibility change — if user returns to tab after long absence,
+  // we catch up the timer to reflect real elapsed time
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.isRunning && tickReferenceTime !== null) {
+      const elapsed = Math.round((Date.now() - tickReferenceTime) / 1000);
+      if (elapsed > 2) {
+        state.timeLeft = Math.max(0, state.timeLeft - elapsed);
+        updateUI(true);
+        if (state.timeLeft <= 0) {
+          state.isRunning = false;
+          clearInterval(state.timerId);
+          state.timerId = null;
+          tickReferenceTime = null;
+          phaseComplete();
+        }
+      }
+    }
+  });
+
   function phaseComplete() {
     const prevPhase = state.phase;
+
+    // Vibrate to alert user (works on iPhone in PWA)
+    try {
+      if (prevPhase === 'focus') {
+        navigator.vibrate([200, 100, 200]); // strong pattern for focus end
+      } else {
+        navigator.vibrate(300);
+      }
+    } catch (_) {}
 
     // Save session
     if (prevPhase === 'focus') {
@@ -787,6 +833,7 @@
       state.isRunning = false;
       clearInterval(state.timerId);
       state.timerId = null;
+      tickReferenceTime = null;
       timerSub.textContent = 'paused';
       updateUI();
     } else {
@@ -801,8 +848,11 @@
       if (state.timeLeft === state.totalTime) {
         // Fresh start — play encouragement
         setEncouragement(state.phase);
+        // Vibrate briefly to signal start (works on iPhone in PWA mode)
+        try { navigator.vibrate(50); } catch (_) {}
       }
 
+      tickReferenceTime = Date.now();
       state.timerId = setInterval(tick, 1000);
       updateUI();
     }
