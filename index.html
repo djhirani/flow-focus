@@ -1,0 +1,971 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Flow Focus — Pomodoro Timer</title>
+  <link rel="manifest" href="manifest.json" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Flow Focus" />
+  <meta name="theme-color" content="#0f0f14" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    /* ===== RESET & BASE ===== */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #0f0f14;
+      --surface: #1a1a24;
+      --surface2: #24243a;
+      --text: #eaeaf0;
+      --text-dim: #8888a0;
+      --focus: #7c5cfc;
+      --focus-glow: rgba(124, 92, 252, 0.3);
+      --break: #4fc3b7;
+      --break-glow: rgba(79, 195, 183, 0.3);
+      --long-break: #ff9466;
+      --long-break-glow: rgba(255, 148, 102, 0.3);
+      --success: #6fcf97;
+      --radius: 20px;
+      --radius-sm: 12px;
+    }
+    html { font-size: 16px; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      position: relative;
+    }
+    /* subtle background animation */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background: radial-gradient(ellipse at 20% 50%, rgba(124,92,252,0.06) 0%, transparent 60%),
+                  radial-gradient(ellipse at 80% 20%, rgba(79,195,183,0.04) 0%, transparent 50%),
+                  radial-gradient(ellipse at 50% 80%, rgba(255,148,102,0.03) 0%, transparent 50%);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* ===== LAYOUT ===== */
+    .app {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      max-width: 480px;
+      padding: 2rem 1.5rem;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1.5rem;
+    }
+
+    /* ===== HEADER ===== */
+    .header {
+      text-align: center;
+      width: 100%;
+    }
+    .header h1 {
+      font-size: 1.1rem;
+      font-weight: 600;
+      letter-spacing: 0.3em;
+      text-transform: uppercase;
+      color: var(--text-dim);
+      margin-bottom: 0.25rem;
+    }
+    .phase-label {
+      font-size: 1.8rem;
+      font-weight: 700;
+      transition: color 0.5s ease;
+    }
+    .phase-label.focus { color: var(--focus); }
+    .phase-label.short-break { color: var(--break); }
+    .phase-label.long-break { color: var(--long-break); }
+
+    /* ===== CYCLE DOTS ===== */
+    .cycle-tracker {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      margin-top: 0.25rem;
+    }
+    .cycle-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--surface2);
+      transition: all 0.4s ease;
+    }
+    .cycle-dot.done {
+      background: var(--success);
+      box-shadow: 0 0 8px rgba(111, 207, 151, 0.4);
+    }
+    .cycle-dot.active {
+      background: var(--focus);
+      box-shadow: 0 0 12px var(--focus-glow);
+      transform: scale(1.3);
+    }
+    .cycle-dot.break-done {
+      background: var(--break);
+      box-shadow: 0 0 8px rgba(79, 195, 183, 0.3);
+    }
+
+    /* ===== TIMER RING ===== */
+    .timer-container {
+      position: relative;
+      width: 280px;
+      height: 280px;
+      margin: 0.5rem 0;
+    }
+    .timer-ring {
+      transform: rotate(-90deg);
+      width: 100%;
+      height: 100%;
+    }
+    .timer-ring .bg-circle {
+      fill: none;
+      stroke: var(--surface2);
+      stroke-width: 6;
+    }
+    .timer-ring .progress-circle {
+      fill: none;
+      stroke-width: 6;
+      stroke-linecap: round;
+      transition: stroke-dashoffset 0.5s ease, stroke 0.5s ease;
+    }
+    .timer-ring .progress-circle.focus-color { stroke: var(--focus); }
+    .timer-ring .progress-circle.break-color { stroke: var(--break); }
+    .timer-ring .progress-circle.long-break-color { stroke: var(--long-break); }
+
+    .timer-display {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+    .timer-display .time {
+      font-size: 4rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
+    }
+    .timer-display .time-sub {
+      font-size: 0.85rem;
+      color: var(--text-dim);
+      margin-top: 0.5rem;
+      font-weight: 400;
+      letter-spacing: 0.1em;
+    }
+
+    /* ===== CONTROLS ===== */
+    .controls {
+      display: flex;
+      gap: 1rem;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    .btn {
+      padding: 0.75rem 2rem;
+      border: none;
+      border-radius: 50px;
+      font-family: 'Inter', sans-serif;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.25s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      background: var(--surface2);
+      color: var(--text);
+      letter-spacing: 0.02em;
+    }
+    .btn:hover { transform: translateY(-2px); }
+    .btn:active { transform: translateY(0); }
+    .btn-primary {
+      background: var(--focus);
+      color: #fff;
+      box-shadow: 0 4px 20px var(--focus-glow);
+    }
+    .btn-primary:hover { box-shadow: 0 6px 28px var(--focus-glow); }
+    .btn-primary.running { background: #e74c5e; box-shadow: 0 4px 20px rgba(231,76,94,0.3); }
+    .btn-icon {
+      width: 44px;
+      height: 44px;
+      padding: 0;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.2rem;
+    }
+
+    /* ===== ENCOURAGEMENT ===== */
+    .encouragement {
+      min-height: 3.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 0.75rem 1.5rem;
+      background: var(--surface);
+      border-radius: var(--radius-sm);
+      border: 1px solid rgba(255,255,255,0.04);
+      max-width: 100%;
+      width: 100%;
+      transition: opacity 0.4s ease;
+    }
+    .encouragement .quote {
+      font-size: 0.95rem;
+      line-height: 1.5;
+      color: var(--text-dim);
+      font-weight: 400;
+    }
+    .encouragement .quote .highlight {
+      color: var(--text);
+      font-weight: 500;
+    }
+    .encouragement .quote .emoji { font-style: normal; }
+
+    /* ===== STATS ===== */
+    .stats {
+      display: flex;
+      gap: 2rem;
+      justify-content: center;
+      width: 100%;
+      padding: 1rem 0;
+      border-top: 1px solid rgba(255,255,255,0.04);
+    }
+    .stat-item {
+      text-align: center;
+    }
+    .stat-item .stat-value {
+      font-size: 1.4rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .stat-item .stat-label {
+      font-size: 0.75rem;
+      color: var(--text-dim);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      margin-top: 2px;
+    }
+
+    /* ===== NOTIFICATION PERMISSION ===== */
+    .notification-banner {
+      font-size: 0.75rem;
+      color: var(--text-dim);
+      text-align: center;
+      cursor: pointer;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      opacity: 0.6;
+      transition: opacity 0.2s;
+    }
+    .notification-banner:hover { opacity: 1; }
+
+    /* ===== INSTALL BANNER ===== */
+    .install-banner {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      width: 100%;
+      padding: 0.6rem 1rem;
+      background: var(--surface);
+      border: 1px solid rgba(124, 92, 252, 0.2);
+      border-radius: var(--radius-sm);
+      font-size: 0.8rem;
+      color: var(--text);
+      animation: slideUp 0.3s ease;
+    }
+    @keyframes slideUp {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .install-banner span { flex: 1; }
+    .btn-small {
+      padding: 0.4rem 1rem;
+      border: none;
+      border-radius: 50px;
+      font-family: 'Inter', sans-serif;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      background: var(--focus);
+      color: #fff;
+      white-space: nowrap;
+      transition: background 0.2s;
+    }
+    .btn-small:hover { background: #6a4ae0; }
+    .btn-close {
+      background: none;
+      border: none;
+      color: var(--text-dim);
+      font-size: 1rem;
+      cursor: pointer;
+      padding: 0.2rem;
+      line-height: 1;
+      opacity: 0.6;
+      transition: opacity 0.2s;
+    }
+    .btn-close:hover { opacity: 1; }
+
+    /* ===== CELEBRATION PARTICLES ===== */
+    .particle-container {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 100;
+      overflow: hidden;
+    }
+    .particle {
+      position: absolute;
+      border-radius: 50%;
+      animation: particle-fall 2.5s ease-out forwards;
+      opacity: 0;
+    }
+    @keyframes particle-fall {
+      0% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
+      100% { opacity: 0; transform: translateY(120vh) scale(0.3) rotate(720deg); }
+    }
+
+    /* ===== RESPONSIVE ===== */
+    @media (max-width: 480px) {
+      .app { padding: 1.5rem 1rem; gap: 1rem; }
+      .timer-container { width: 230px; height: 230px; }
+      .timer-display .time { font-size: 3.2rem; }
+      .phase-label { font-size: 1.4rem; }
+      .header h1 { font-size: 0.9rem; }
+      .stats { gap: 1.5rem; }
+    }
+  </style>
+</head>
+<body>
+
+<div class="app">
+  <!-- Header -->
+  <div class="header">
+    <h1>⚡ Flow Focus</h1>
+    <div class="phase-label focus" id="phaseLabel">Focus</div>
+    <div class="cycle-tracker" id="cycleTracker">
+      <span class="cycle-dot active" data-index="0"></span>
+      <span class="cycle-dot" data-index="1"></span>
+      <span class="cycle-dot" data-index="2"></span>
+      <span class="cycle-dot" data-index="3"></span>
+    </div>
+  </div>
+
+  <!-- Timer Ring -->
+  <div class="timer-container">
+    <svg class="timer-ring" viewBox="0 0 280 280">
+      <circle class="bg-circle" cx="140" cy="140" r="125" />
+      <circle class="progress-circle focus-color" id="progressCircle" cx="140" cy="140" r="125"
+              stroke-dasharray="785.4" stroke-dashoffset="0" />
+    </svg>
+    <div class="timer-display">
+      <div class="time" id="timerDisplay">25:00</div>
+      <div class="time-sub" id="timerSub">ready to start</div>
+    </div>
+  </div>
+
+  <!-- Controls -->
+  <div class="controls">
+    <button class="btn btn-primary" id="mainBtn">▶ Start</button>
+    <button class="btn btn-icon" id="resetBtn" title="Reset">⟳</button>
+    <button class="btn btn-icon" id="skipBtn" title="Skip phase">⏭</button>
+  </div>
+
+  <!-- Encouragement -->
+  <div class="encouragement" id="encouragementBox">
+    <div class="quote" id="quoteText">🌱 <span class="highlight">Ready to focus?</span> Every great achievement starts with a single minute.</div>
+  </div>
+
+  <!-- Stats -->
+  <div class="stats">
+    <div class="stat-item">
+      <div class="stat-value" id="sessionsToday">0</div>
+      <div class="stat-label">Today</div>
+    </div>
+    <div class="stat-item">
+      <div class="stat-value" id="streakCount">0</div>
+      <div class="stat-label">Streak 🔥</div>
+    </div>
+    <div class="stat-item">
+      <div class="stat-value" id="totalSessions">0</div>
+      <div class="stat-label">Total</div>
+    </div>
+  </div>
+
+  <!-- Notification permission -->
+  <div class="notification-banner" id="notifBanner">🔔 Enable desktop notifications</div>
+
+  <!-- Install banner (shown on mobile when PWA install is available) -->
+  <div class="install-banner" id="installBanner" style="display:none;">
+    <span>📲 Install Flow Focus on your home screen</span>
+    <button class="btn btn-small" id="installBtn">Install</button>
+    <button class="btn-close" id="dismissInstallBtn">✕</button>
+  </div>
+</div>
+
+<!-- Particle container -->
+<div class="particle-container" id="particleContainer"></div>
+
+<script>
+  // ============================================================
+  //  CONFIG
+  // ============================================================
+  const CONFIG = {
+    focus: 25 * 60,        // 25 min
+    shortBreak: 5 * 60,    // 5 min
+    longBreak: 30 * 60,    // 30 min
+    cyclesPerSet: 4,
+  };
+
+  const CIRCUMFERENCE = 2 * Math.PI * 125; // ~785.4
+
+  // ============================================================
+  //  QUOTES
+  // ============================================================
+  const QUOTES = {
+    focus: [
+      { emoji: '🎯', text: 'Your focus is your superpower. Channel it.' },
+      { emoji: '🔥', text: 'This is your time. Own it.' },
+      { emoji: '⚡', text: 'Deep work builds deep results.' },
+      { emoji: '🧠', text: 'One task. All your mind. Go.' },
+      { emoji: '🌱', text: 'Small progress is still progress.' },
+      { emoji: '💪', text: 'You’ve got the strength to finish this.' },
+      { emoji: '🌟', text: 'Great work is done in focused bursts.' },
+      { emoji: '🚀', text: 'Stay locked in. Momentum is building.' },
+      { emoji: '🎵', text: 'Let distractions fade. Let focus flow.' },
+      { emoji: '💎', text: 'Discipline = freedom. Keep going.' },
+      { emoji: '⚙️', text: 'Your brain is a machine — feed it focus.' },
+      { emoji: '🏔️', text: 'Every summit starts with one step. You’re climbing.' },
+    ],
+    break: [
+      { emoji: '🌿', text: 'Breathe. Reset. You earned this pause.' },
+      { emoji: '☕', text: 'Rest is productive too. Savor it.' },
+      { emoji: '🌊', text: 'Let your mind float for a moment.' },
+      { emoji: '🧘', text: 'Step back to leap forward.' },
+      { emoji: '🌞', text: 'Stretch, hydrate, smile.' },
+      { emoji: '🌸', text: 'A short break refreshes the spirit.' },
+    ],
+    longBreak: [
+      { emoji: '🎉', text: 'You completed a full cycle! Celebrate yourself!' },
+      { emoji: '🏆', text: 'Four focus blocks conquered. You’re unstoppable!' },
+      { emoji: '🌅', text: 'Take a longer rest. You’ve earned the view.' },
+      { emoji: '🎊', text: 'Incredible discipline! Recharge fully.' },
+      { emoji: '🌟', text: 'You’re building a masterpiece, one block at a time.' },
+      { emoji: '💫', text: 'Look back at what you’ve achieved. Now rest.' },
+    ],
+  };
+
+  const NOTIF_TITLES = {
+    focus: '⏰ Focus time is up!',
+    shortBreak: '☕ Break is over — back to focus!',
+    longBreak: '🎉 Long break is over — ready for another round?',
+  };
+
+  const NOTIF_BODIES = {
+    focus: 'Great work! Take a well-deserved break.',
+    shortBreak: 'Time to dive back in. You\'ve got this!',
+    longBreak: 'Full cycle complete. Start a new set whenever you\'re ready.',
+  };
+
+  // ============================================================
+  //  STATE
+  // ============================================================
+  let state = {
+    phase: 'focus',          // 'focus' | 'short-break' | 'long-break'
+    cycleIndex: 0,           // 0-3, which focus block in the set
+    timeLeft: CONFIG.focus,
+    totalTime: CONFIG.focus,
+    isRunning: false,
+    timerId: null,
+    sessionsToday: 0,
+    totalSessions: 0,
+    streak: 0,
+    lastSessionDate: null,
+  };
+
+  // ============================================================
+  //  DOM REFS
+  // ============================================================
+  const $ = (id) => document.getElementById(id);
+  const phaseLabel = $('phaseLabel');
+  const cycleDots = document.querySelectorAll('.cycle-dot');
+  const timerDisplay = $('timerDisplay');
+  const timerSub = $('timerSub');
+  const progressCircle = $('progressCircle');
+  const mainBtn = $('mainBtn');
+  const resetBtn = $('resetBtn');
+  const skipBtn = $('skipBtn');
+  const quoteText = $('quoteText');
+  const sessionsTodayEl = $('sessionsToday');
+  const streakEl = $('streakCount');
+  const totalSessionsEl = $('totalSessions');
+  const notifBanner = $('notifBanner');
+  const particleContainer = $('particleContainer');
+
+  // ============================================================
+  //  AUDIO (Web Audio API — no files needed)
+  // ============================================================
+  let audioCtx = null;
+
+  function initAudio() {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+  }
+
+  function playBeep(freq = 660, duration = 0.2, type = 'sine') {
+    try {
+      initAudio();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + duration);
+    } catch (_) { /* audio not available */ }
+  }
+
+  function playPhaseChange(phase) {
+    if (phase === 'focus') {
+      playBeep(880, 0.15);
+      setTimeout(() => playBeep(1100, 0.2), 180);
+    } else if (phase === 'long-break') {
+      playBeep(660, 0.3, 'triangle');
+      setTimeout(() => playBeep(880, 0.3, 'triangle'), 350);
+      setTimeout(() => playBeep(1100, 0.4, 'triangle'), 700);
+    } else {
+      playBeep(660, 0.2);
+    }
+  }
+
+  function playCelebration() {
+    for (let i = 0; i < 5; i++) {
+      setTimeout(() => playBeep(660 + i * 110, 0.15, 'sine'), i * 120);
+    }
+  }
+
+  // ============================================================
+  //  NOTIFICATIONS
+  // ============================================================
+  async function requestNotifPermission() {
+    if (!('Notification' in window)) return false;
+    if (Notification.permission === 'granted') return true;
+    if (Notification.permission === 'denied') return false;
+    const result = await Notification.requestPermission();
+    return result === 'granted';
+  }
+
+  function sendNotification(title, body) {
+    try {
+      if ('Notification' in window && Notification.permission === 'granted') {
+        new Notification(title, { body, icon: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">⏰</text></svg>' });
+      }
+    } catch (_) {}
+  }
+
+  notifBanner.addEventListener('click', async () => {
+    const granted = await requestNotifPermission();
+    notifBanner.textContent = granted ? '🔔 Notifications enabled' : '🔕 Notifications blocked';
+    notifBanner.style.opacity = granted ? '0.4' : '0.6';
+  });
+
+  // ============================================================
+  //  PARTICLES 🎉
+  // ============================================================
+  function spawnParticles(count = 30) {
+    const colors = ['#7c5cfc', '#4fc3b7', '#ff9466', '#6fcf97', '#f2c94c', '#ff6b9d', '#45b7d1'];
+    for (let i = 0; i < count; i++) {
+      const el = document.createElement('div');
+      el.className = 'particle';
+      const size = 4 + Math.random() * 8;
+      el.style.width = size + 'px';
+      el.style.height = size + 'px';
+      el.style.background = colors[Math.floor(Math.random() * colors.length)];
+      el.style.left = Math.random() * 100 + '%';
+      el.style.top = '-10px';
+      el.style.borderRadius = Math.random() > 0.5 ? '50%' : '2px';
+      el.style.animationDuration = (1.5 + Math.random() * 1.5) + 's';
+      el.style.animationDelay = (Math.random() * 0.5) + 's';
+      particleContainer.appendChild(el);
+      setTimeout(() => el.remove(), 3500);
+    }
+  }
+
+  // ============================================================
+  //  TIMER LOGIC
+  // ============================================================
+  function getPhaseDuration(phase) {
+    switch (phase) {
+      case 'focus': return CONFIG.focus;
+      case 'short-break': return CONFIG.shortBreak;
+      case 'long-break': return CONFIG.longBreak;
+      default: return CONFIG.focus;
+    }
+  }
+
+  function getPhaseLabel(phase) {
+    switch (phase) {
+      case 'focus': return 'Focus';
+      case 'short-break': return 'Short Break';
+      case 'long-break': return 'Long Break 🎉';
+      default: return 'Focus';
+    }
+  }
+
+  function getPhaseClass(phase) {
+    switch (phase) {
+      case 'focus': return 'focus';
+      case 'short-break': return 'short-break';
+      case 'long-break': return 'long-break';
+      default: return 'focus';
+    }
+  }
+
+  function getColorClass(phase) {
+    switch (phase) {
+      case 'focus': return 'focus-color';
+      case 'short-break': return 'break-color';
+      case 'long-break': return 'long-break-color';
+      default: return 'focus-color';
+    }
+  }
+
+  function getRandomQuote(phase) {
+    const pool = QUOTES[phase] || QUOTES.focus;
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+
+  function setEncouragement(phase) {
+    const q = getRandomQuote(phase);
+    quoteText.innerHTML = `${q.emoji} <span class="highlight">${q.text}</span>`;
+  }
+
+  function updateUI(animate = true) {
+    const phase = state.phase;
+    const mins = Math.floor(state.timeLeft / 60);
+    const secs = state.timeLeft % 60;
+    timerDisplay.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+
+    // Phase label
+    phaseLabel.textContent = getPhaseLabel(phase);
+    phaseLabel.className = 'phase-label ' + getPhaseClass(phase);
+
+    // Sub label
+    if (state.isRunning) {
+      timerSub.textContent = phase === 'focus' ? 'stay locked in ⚡' : 'relax & recharge 🌿';
+    } else {
+      timerSub.textContent = state.timeLeft === state.totalTime ? 'ready to start' : 'paused';
+    }
+
+    // Progress ring
+    const fraction = state.timeLeft / state.totalTime;
+    const offset = CIRCUMFERENCE * (1 - fraction);
+    progressCircle.style.strokeDashoffset = animate ? offset : (CIRCUMFERENCE * (1 - 1));
+    progressCircle.className = 'progress-circle ' + getColorClass(phase);
+
+    // Cycle dots
+    cycleDots.forEach((dot, i) => {
+      dot.className = 'cycle-dot';
+      if (i < state.cycleIndex) dot.classList.add('done');
+      else if (i === state.cycleIndex && state.phase === 'focus') dot.classList.add('active');
+    });
+
+    // Main button
+    if (state.isRunning) {
+      mainBtn.innerHTML = '⏸ Pause';
+      mainBtn.className = 'btn btn-primary running';
+    } else {
+      mainBtn.innerHTML = '▶ Start';
+      mainBtn.className = 'btn btn-primary';
+    }
+
+    // Stats
+    sessionsTodayEl.textContent = state.sessionsToday;
+    streakEl.textContent = state.streak;
+    totalSessionsEl.textContent = state.totalSessions;
+  }
+
+  function tick() {
+    state.timeLeft -= 1;
+    updateUI(true);
+
+    if (state.timeLeft <= 0) {
+      state.isRunning = false;
+      clearInterval(state.timerId);
+      state.timerId = null;
+      phaseComplete();
+    }
+  }
+
+  function phaseComplete() {
+    const prevPhase = state.phase;
+
+    // Save session
+    if (prevPhase === 'focus') {
+      state.totalSessions++;
+      state.sessionsToday++;
+      checkStreak();
+    }
+
+    // Decide next phase
+    if (prevPhase === 'focus') {
+      state.cycleIndex++;
+      if (state.cycleIndex >= CONFIG.cyclesPerSet) {
+        // Completed all 4 focus blocks → Long break
+        state.phase = 'long-break';
+        spawnParticles(50);
+        playCelebration();
+        setEncouragement('longBreak');
+        sendNotification(NOTIF_TITLES['longBreak'], NOTIF_BODIES['longBreak']);
+      } else {
+        state.phase = 'short-break';
+        playPhaseChange('short-break');
+        setEncouragement('break');
+        sendNotification(NOTIF_TITLES['shortBreak'], NOTIF_BODIES['shortBreak']);
+      }
+    } else {
+      // Break over → back to focus
+      state.phase = 'focus';
+      playPhaseChange('focus');
+      setEncouragement('focus');
+      sendNotification(NOTIF_TITLES['focus'], NOTIF_BODIES['focus']);
+    }
+
+    state.timeLeft = getPhaseDuration(state.phase);
+    state.totalTime = state.timeLeft;
+    progressCircle.style.strokeDashoffset = CIRCUMFERENCE;
+    updateUI(true);
+  }
+
+  // ============================================================
+  //  STREAK
+  // ============================================================
+  function checkStreak() {
+    const today = new Date().toDateString();
+    if (state.lastSessionDate === null) {
+      state.lastSessionDate = today;
+      state.streak = 1;
+    } else if (state.lastSessionDate === today) {
+      // Already counted today — no streak change
+    } else {
+      const yesterday = new Date(Date.now() - 86400000).toDateString();
+      if (state.lastSessionDate === yesterday) {
+        state.streak++;
+      } else {
+        state.streak = 1;
+      }
+      state.lastSessionDate = today;
+    }
+  }
+
+  // ============================================================
+  //  CONTROLS
+  // ============================================================
+  function toggleTimer() {
+    if (state.isRunning) {
+      // Pause
+      state.isRunning = false;
+      clearInterval(state.timerId);
+      state.timerId = null;
+      timerSub.textContent = 'paused';
+      updateUI();
+    } else {
+      // Start / Resume
+      state.isRunning = true;
+      if (state.timerId) clearInterval(state.timerId);
+
+      // Ensure audio context is unlocked on user gesture
+      initAudio();
+
+      timerSub.textContent = state.phase === 'focus' ? 'stay locked in ⚡' : 'relax & recharge 🌿';
+      if (state.timeLeft === state.totalTime) {
+        // Fresh start — play encouragement
+        setEncouragement(state.phase);
+      }
+
+      state.timerId = setInterval(tick, 1000);
+      updateUI();
+    }
+  }
+
+  function resetTimer() {
+    state.isRunning = false;
+    if (state.timerId) { clearInterval(state.timerId); state.timerId = null; }
+    state.timeLeft = state.totalTime;
+    progressCircle.style.strokeDashoffset = CIRCUMFERENCE;
+    timerSub.textContent = 'ready to start';
+    updateUI(true);
+    setEncouragement(state.phase);
+  }
+
+  function skipPhase() {
+    state.isRunning = false;
+    if (state.timerId) { clearInterval(state.timerId); state.timerId = null; }
+    // Manually trigger phase complete
+    state.timeLeft = 0;
+    updateUI();
+    phaseComplete();
+  }
+
+  mainBtn.addEventListener('click', toggleTimer);
+  resetBtn.addEventListener('click', resetTimer);
+  skipBtn.addEventListener('click', skipPhase);
+
+  // Keyboard shortcuts
+  document.addEventListener('keydown', (e) => {
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+    if (e.key === ' ' || e.key === 'Space') { e.preventDefault(); toggleTimer(); }
+    if (e.key === 'r' || e.key === 'R') resetTimer();
+    if (e.key === 's' || e.key === 'S') skipPhase();
+  });
+
+  // ============================================================
+  //  PWA — SERVICE WORKER + INSTALL PROMPT
+  // ============================================================
+  let deferredPrompt = null;
+  const installBanner = $('installBanner');
+  const installBtn = $('installBtn');
+  const dismissInstallBtn = $('dismissInstallBtn');
+
+  // Register service worker
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+  }
+
+  // Listen for the install prompt (Chrome/Edge/Android)
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredPrompt = e;
+    installBanner.style.display = 'flex';
+  });
+
+  installBtn.addEventListener('click', async () => {
+    if (!deferredPrompt) return;
+    deferredPrompt.prompt();
+    const result = await deferredPrompt.userChoice;
+    if (result.outcome === 'accepted') {
+      installBanner.style.display = 'none';
+    }
+    deferredPrompt = null;
+  });
+
+  dismissInstallBtn.addEventListener('click', () => {
+    installBanner.style.display = 'none';
+    deferredPrompt = null;
+  });
+
+  // Also show install banner on iOS Safari (manually)
+  // Detect standalone mode — if already installed, do nothing
+  if (window.navigator.standalone === false || window.navigator.standalone === undefined) {
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+    if (isIOS && !installBanner.style.display) {
+      // Show a subtle hint on iOS after a few seconds (only once)
+      const shown = localStorage.getItem('flowfocus_ios_install_hint');
+      if (!shown) {
+        setTimeout(() => {
+          installBanner.style.display = 'flex';
+          installBtn.textContent = 'How?';
+          installBtn.onclick = () => {
+            alert('Tap the Share button (📤) at the bottom of Safari, then scroll down and tap "Add to Home Screen".');
+            installBanner.style.display = 'none';
+            localStorage.setItem('flowfocus_ios_install_hint', '1');
+          };
+          dismissInstallBtn.onclick = () => {
+            installBanner.style.display = 'none';
+            localStorage.setItem('flowfocus_ios_install_hint', '1');
+          };
+        }, 4000);
+      }
+    }
+  }
+
+  // Hide install banner if already running as standalone PWA
+  if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true) {
+    installBanner.style.display = 'none';
+  }
+
+  // ============================================================
+  //  INIT
+  // ============================================================
+  function init() {
+    state.timeLeft = CONFIG.focus;
+    state.totalTime = CONFIG.focus;
+    state.phase = 'focus';
+    state.cycleIndex = 0;
+    state.isRunning = false;
+    state.sessionsToday = 0;
+    state.totalSessions = 0;
+    state.streak = 0;
+    state.lastSessionDate = null;
+
+    // Load from localStorage
+    try {
+      const saved = localStorage.getItem('flowfocus_stats');
+      if (saved) {
+        const data = JSON.parse(saved);
+        state.totalSessions = data.totalSessions || 0;
+        state.streak = data.streak || 0;
+        state.lastSessionDate = data.lastSessionDate || null;
+        // Reset today counter if last session wasn't today
+        const today = new Date().toDateString();
+        if (data.lastSessionDate === today) {
+          state.sessionsToday = data.sessionsToday || 0;
+        }
+      }
+    } catch (_) {}
+
+    setEncouragement('focus');
+    updateUI(false);
+    // Animate ring in after paint
+    requestAnimationFrame(() => {
+      progressCircle.style.transition = 'stroke-dashoffset 1s ease, stroke 0.5s ease';
+      updateUI(true);
+    });
+
+    // Check notification permission
+    if ('Notification' in window && Notification.permission === 'granted') {
+      notifBanner.textContent = '🔔 Notifications enabled';
+      notifBanner.style.opacity = '0.4';
+    }
+  }
+
+  // Save stats periodically
+  function saveStats() {
+    try {
+      localStorage.setItem('flowfocus_stats', JSON.stringify({
+        totalSessions: state.totalSessions,
+        sessionsToday: state.sessionsToday,
+        streak: state.streak,
+        lastSessionDate: state.lastSessionDate,
+      }));
+    } catch (_) {}
+  }
+  setInterval(saveStats, 5000);
+  window.addEventListener('beforeunload', saveStats);
+
+  init();
+</script>
+</body>
+</html>
